@@ -18,6 +18,7 @@ const CONTENT = {
   name: "Luca Mauro",
   tagline: "Software by day, microcontrollers and homelab by night.",
   note: "Click around!",
+  carEverySeconds: 45,   // how often the toy car drifts by, 0 turns it off
 
   about: {
     title: "Hi, I'm Luca",
@@ -315,6 +316,7 @@ function ruler(){const s=new Spr(102,14);s.rect(1,1,100,11,0xe2b566).rect(1,1,10
 
 /* ---------- scene ---------- */
 const cv=$("#c"),g=cv.getContext("2d"),desk=$("#desk");
+let glow,occ,car=null,skid=[],smoke=[];
 let W=0,H=0,S=1,U=1,wide=true,wood,fb,img,lit,objs=[],mix=0,goal=0,hot=null,tick=0,dirty=true,act=null;
 const hour=new Date().getHours();mix=goal=(hour>=18||hour<7)?1:0;
 const lerp=(a,b,t)=>a+(b-a)*t,cl=t=>Math.max(0,Math.min(1,t)),ease=t=>(t=cl(t),t*t*(3-2*t));
@@ -343,6 +345,7 @@ const HOT=[
   {id:"clip",open:"resume",label:"Clipboard: resume"},
   {id:"letter",open:"contact",label:"Letter: contact"},
   {id:"lamp",label:"Desk lamp",act:b=>{goal=goal?0:1;b.setAttribute("aria-pressed",!!goal);if(calm.matches)mix=goal}},
+  {id:"board",label:"Microcontroller: start the toy car",act:()=>startCar()},
   {id:"mug",label:"Take a sip of coffee",act:()=>{sip=(sip+1)%5;cache.mug=mug()}}
 ];
 const cache={};SET.forEach(o=>{const s=cache[o.id]=o.make();if(s.ox==null)s.late.forEach(([x,y,l,c])=>l.forEach(([p,q])=>s.px(x+p,y+q,c)))});
@@ -355,7 +358,7 @@ function layout(){
   W=Math.ceil(pw/S);H=Math.ceil(ph/S);
   cv.width=W;cv.height=H;cv.style.width=W*U+"px";cv.style.height=H*U+"px";
   document.documentElement.style.setProperty("--u",U+"px");
-  img=g.createImageData(W,H);fb=new Int32Array(W*H);lit=new Uint8ClampedArray(W*H*4);
+  img=g.createImageData(W,H);fb=new Int32Array(W*H);lit=new Uint8ClampedArray(W*H*4);glow=new Float32Array(W*H*3);occ=new Uint8Array(W*H);car=null;skid=[];smoke=[];
   // one solid table top with a front edge, and a leather desk mat on it
   wood=new Int32Array(W*H);const ramp=[0x83492c,0x8d5131,0x975936,0xa1623c,0xaa6b43],E=H-11;
   const m=wide?{x:84,y:16,r:W-52,b:H-24}:{x:12,y:22,r:W-12,b:H-40};
@@ -386,12 +389,12 @@ function layout(){
 }
 const darker=c=>((c>>16)*.5|0)<<16|((c>>8&255)*.44|0)<<8|((c&255)*.56|0);
 function compose(){
-  fb.set(wood);const stamp=new Uint8Array(W*H),dir=mix>.5?-1:1;
+  fb.set(wood);occ.fill(0);const stamp=new Uint8Array(W*H),dir=mix>.5?-1:1;
   objs.forEach((o,k)=>{if(act&&act.obj==o.id)return;
     const s=cache[o.id],up=!act&&hot&&(o.grp||o.id)==hot?3:0,n=o.h+up,y0=o.y-up,m=k+1;
     for(let q=1;q<=n;q++){const dx=dir*q,dy=R(q*.8)+up;for(let j=0;j<s.h;j++){const Y=y0+j+dy;if(Y<0||Y>=H-4)continue;for(let i=0;i<s.w;i++)if(s.d[j*s.w+i]>=0){const X=o.x+i+dx;if(X<0||X>=W)continue;const t=Y*W+X;if(stamp[t]!=m){stamp[t]=m;fb[t]=darker(fb[t])}}}}
     for(let j=0;j<s.h;j++)for(let i=0;i<s.w;i++){const X=o.x+i,Y=y0+j,c=s.d[j*s.w+i];if(X<0||Y<0||X>=W||Y>=H)continue;
-      if(c>=0)fb[Y*W+X]=up&&c==OUT&&(s.at(i-1,j)<0||s.at(i+1,j)<0||s.at(i,j-1)<0||s.at(i,j+1)<0)?0xffe27a:c}
+      if(c>=0)occ[Y*W+X]=1;if(c>=0)fb[Y*W+X]=up&&c==OUT&&(s.at(i-1,j)<0||s.at(i+1,j)<0||s.at(i,j-1)<0||s.at(i,j+1)<0)?0xffe27a:c}
   });
   // light: golden blinds by day, a lamp cone at night, both in dithered steps
   const L=obj("lamp"),lx=wide?W*.56:W*.55,ly=wide?H*.42:H*.42,rx=wide?W*.44:150,ry=wide?H*.56:H*.46;
@@ -401,7 +404,7 @@ function compose(){
     const d=bar&&e>b?1:0,r0=d?1.12:.88,g0=d?1.01:.76,b0=d?.80:.74;
     const q=Math.hypot((x-lx)/rx,(y-ly)/ry),k=Math.hypot(x-L.x-34,(y-L.y-42)*1.15)/62,v=Math.floor(cl(Math.max(1.22-q,1.35-k))*4+b)/4;
     const r1=.40+v*.74,g1=.38+v*.57,b1=.62+v*.08,c=fb[i],o=i*4;
-    lit[o]=(c>>16)*(r0+(r1-r0)*mix);lit[o+1]=(c>>8&255)*(g0+(g1-g0)*mix);lit[o+2]=(c&255)*(b0+(b1-b0)*mix);lit[o+3]=255}
+    const G=i*3;lit[o]=(c>>16)*(glow[G]=r0+(r1-r0)*mix);lit[o+1]=(c>>8&255)*(glow[G+1]=g0+(g1-g0)*mix);lit[o+2]=(c&255)*(glow[G+2]=b0+(b1-b0)*mix);lit[o+3]=255}
 }
 
 /* ---------- things opening, painted in desk pixels ---------- */
@@ -453,11 +456,68 @@ function overlay(D){
     if(c>=0){D[i]=(c>>16)*tint[0];D[i+1]=(c>>8&255)*tint[1];D[i+2]=(c&255)*tint[2]}
     else if(s.at(x-dir*sh,y-sh)>=0){D[i]*=.5;D[i+1]*=.46;D[i+2]*=.56}}
 }
+/* ---------- a toy roadster that drifts across the free middle ---------- */
+function route(){
+  const f=wide?{x:152,y:46,w:W-250,h:H-132}:{x:16,y:150,w:W-32,h:H-366},cx=f.x+f.w/2,cy=f.y+f.h/2,p=[],pi=Math.PI;
+  const kind=f.h>80?Math.floor(Math.random()*3):2,from=wide?[62,obj("pile").y+76]:[-40,cy],to=wide?[W-50,obj("book").y+52]:[W+40,cy];
+  p.push(from);
+  if(kind==0){const a=Math.min(f.w*.4,f.h*.46),b=Math.min(f.h*.42,a);for(let i=0;i<=30;i++){const t=-pi*.75+i/30*pi*3.35;p.push([cx+a*Math.cos(t),cy+b*Math.sin(t)])}}
+  else if(kind==1){const a=Math.min(f.w*.42,f.h*.52),b=f.h*.8;for(let i=0;i<=32;i++){const t=i/32*2*pi;p.push([cx+a*Math.sin(t),cy+b*Math.sin(t)*Math.cos(t)])}}
+  else{const n=Math.max(12,R(f.w/12)),w=Math.max(1,R(f.w/110));for(let i=0;i<=n;i++)p.push([f.x+f.w*i/n,cy+Math.sin(i/n*2*pi*w)*Math.min(f.h*(wide?.24:.4),42)])}
+  p.push(to);if(Math.random()<.5)p.reverse();
+  // even steps of one pixel, then smoothed
+  let q=[];for(let i=1;i<p.length;i++){const [a,b]=p[i-1],[c,d]=p[i],n=Math.max(1,R(Math.hypot(c-a,d-b)));for(let k=0;k<n;k++)q.push([lerp(a,c,k/n),lerp(b,d,k/n)])}
+  for(let z=0;z<3;z++){const w=9;q=q.map((_,i)=>{const g=Math.min(w,i,q.length-1-i);let a=0,b=0;for(let k=-g;k<=g;k++){a+=q[i+k][0];b+=q[i+k][1]}return[a/(2*g+1),b/(2*g+1)]})}
+  // direction of travel and drift angle: the nose points into the bend, the tail hangs out
+  const dir=q.map((_,i)=>{const a=q[Math.max(0,i-3)],b=q[Math.min(q.length-1,i+3)];return Math.atan2(b[1]-a[1],b[0]-a[0])});
+  const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
+  let dr=0;return q.map(([x,y],i)=>{const k=turn(dir[Math.max(0,i-8)],dir[Math.min(q.length-1,i+8)])/16,want=Math.max(-.85,Math.min(.85,k*30));dr+=(want-dr)*.07;return{x,y,a:dir[i]+dr,dr}})}
+function startCar(){if(car||act||calm.matches)return;car={path:route(),s:0,done:false};let last=performance.now();
+  requestAnimationFrame(function f(){if(!car)return;const n=performance.now(),dt=Math.min(.06,(n-last)/1000);
+    if(n-last>28){last=n;if(!act){moveCar(dt);frame()}}
+    if(car&&car.done&&!smoke.length&&!skid.length)car=null;else requestAnimationFrame(f)})}
+function moveCar(dt){
+  skid.forEach(k=>k.t+=dt);skid=skid.filter(k=>k.t<5);
+  smoke.forEach(k=>{k.t+=dt;k.x+=k.vx*dt;k.y+=k.vy*dt});smoke=smoke.filter(k=>k.t<1);
+  if(car.done)return;
+  const old=Math.floor(car.s),c0=car.path[old];car.s+=dt*(125-55*Math.abs(c0.dr));
+  if(car.s>=car.path.length-1){car.done=true;return}
+  for(let i=old;i<Math.floor(car.s);i++){const c=car.path[i];if(Math.abs(c.dr)<.28)continue;const u=Math.cos(c.a),v=Math.sin(c.a);
+    for(const e of [-6,6]){const x=c.x-u*9-v*e,y=c.y-v*9+u*e;skid.push({x,y,t:0});if(i%5==0)smoke.push({x,y,t:0,vx:-u*9+(Math.random()-.5)*14,vy:-v*9+(Math.random()-.5)*14-5})}}}
+// own design, seen from above. u runs along the car, v across it
+function carColor(u,v,steer){const w=Math.abs(v);
+  const half=u>9?7-(u-9)**2*.13:u<-10?7-(-10-u)**2*.12:u>-4&&u<4?6.4:7;
+  if(u<=15&&u>=-15&&w<=half){
+    if(u>12&&w>3)return 0xfff2b0;if(u<-13)return w>3?0xff8a6a:0xb9c2c8;
+    if(u>2.5&&u<=5.5&&w<5.8)return u>4.6?0xd8f0f4:0x3c5f70;
+    if(u>-6&&u<=2.5&&w<4.9)return u<-1&&w>.8&&w<4.2?(u<-4.4?0xc98a52:0xa8683a):u>1.2&&v<-1&&v>-4?0x1a1420:0x35263a;
+    if(u<=-7.5&&u>-12&&w<3.6)return Math.abs(u+9.7)<.6?0xd9a54a:0x7a4529;
+    if(w<1.6)return 0xf6eed8;
+    return w>half-1.3?0x9c1f24:0xd8322c}
+  for(const [x,t] of [[9,steer],[-9,0]]){const a=u-x,c=Math.cos(t),d=Math.sin(t),b=v-Math.sign(v)*6.4;if(Math.abs(a*c+b*d)<=2.9&&Math.abs(b*c-a*d)<=1.7)return 0x17121c}
+  return -1}
+function drawCar(D){
+  if(!car)return;
+  const ok=(x,y)=>x>=0&&y>=0&&x<W&&y<H-11&&!occ[y*W+x];
+  const mul=(x,y,k)=>{if(ok(x,y)){const o=(y*W+x)*4;D[o]*=k;D[o+1]*=k;D[o+2]*=k}};
+  const marks=new Set();skid.forEach(k=>{const x=R(k.x),y=R(k.y);if(1-k.t/5>bay(x,y)*.9){marks.add(y*W+x);marks.add(y*W+x+1)}});marks.forEach(i=>mul(i%W,Math.floor(i/W),.58));
+  if(!car.done){
+    const c=car.path[Math.floor(car.s)],u=Math.cos(c.a),v=Math.sin(c.a),cx=R(c.x),cy=R(c.y),col=new Spr(41,41),night=mix>.5,sh=night?-1:1;
+    for(let j=0;j<41;j++)for(let i=0;i<41;i++){const x=i-20,y=j-20;col.d[j*41+i]=carColor(x*u+y*v,y*u-x*v,-c.dr*.8)}
+    if(night)for(let j=-60;j<=60;j++)for(let i=-60;i<=60;i++){const a=i*u+j*v-13,b=Math.abs(j*u-i*v);if(a>0&&a<44&&b<5+a*.34){const x=cx+i,y=cy+j,k=(1-a/44)*.8;if(ok(x,y)&&k>bay(x,y)){const o=(y*W+x)*4;D[o]=D[o]*1.5+34;D[o+1]=D[o+1]*1.45+26;D[o+2]=D[o+2]*1.2+8}}}
+    for(let j=0;j<41;j++)for(let i=0;i<41;i++)if(col.d[j*41+i]>=0&&col.at(i+3*sh,j+3)<0)mul(cx+i-20+3*sh,cy+j-20+3,.5);
+    col.outline();
+    for(let j=0;j<41;j++)for(let i=0;i<41;i++){const q=col.d[j*41+i],x=cx+i-20,y=cy+j-20;if(q<0||!ok(x,y))continue;const o=(y*W+x)*4,G=(y*W+x)*3,lamp=night&&(q==0xfff2b0||q==0xff8a6a);
+      D[o]=(q>>16)*(lamp?1:glow[G]);D[o+1]=(q>>8&255)*(lamp?1:glow[G+1]);D[o+2]=(q&255)*(lamp?1:glow[G+2])}}
+  smoke.forEach(k=>{const r=2+k.t*7,a=.75*(1-k.t);for(let j=-Math.ceil(r);j<=r;j++)for(let i=-Math.ceil(r);i<=r;i++)if(i*i+j*j<=r*r){const x=R(k.x+i),y=R(k.y+j);if(ok(x,y)&&bay(x,y)<a){const o=(y*W+x)*4,G=(y*W+x)*3;for(let z=0;z<3;z++)D[o+z]+=([236,228,214][z]*glow[G+z]-D[o+z])*.34}}})}
+if(C.carEverySeconds>0){setTimeout(startCar,5000);setInterval(()=>{if(!document.hidden)startCar()},Math.max(15,C.carEverySeconds)*1000)}
+
 const dust=[...Array(16)].map((_,i)=>({x:hash(i,1),y:hash(i,2),p:hash(i,3)*9}));
 function frame(){
   if(!wood)return;if(dirty){compose();dirty=false}
   const D=img.data;D.set(lit);
   const add=(x,y,a,r=255,gg=250,b=235)=>{x=R(x);y=R(y);if(x<0||y<0||x>=W||y>=H)return;const o=(y*W+x)*4;D[o]+=(r-D[o])*a;D[o+1]+=(gg-D[o+1])*a;D[o+2]+=(b-D[o+2])*a};
+  drawCar(D);
   const m=obj("mug");
   if(sip<4)for(const [sx,ph] of [[13,0],[21,2.4]])for(let k=0;k<20;k++){const y=m.y+13-k-(hot=="mug"&&!act?3:0),x=m.x+sx+Math.sin(k*.42+tick*.35+ph)*(1+k*.13);const a=.62*(1-k/20);if(bay(R(x),(R(y)+tick+400))<1.15-k/22){add(x,y,a);add(x+1,y,a*.7)}}
   if(mix<.5)dust.forEach(d=>{const x=(d.x*W+tick*.16+Math.sin(tick*.05+d.p)*6)%W,y=(d.y*H+tick*.08)%H,a=.35+.35*Math.sin(tick*.18+d.p);if(a>.2){add(x,y,a,255,236,150);if(a>.6)for(const [p,q] of [[1,0],[-1,0],[0,1],[0,-1]])add(x+p,y+q,.3,255,236,150)}});
